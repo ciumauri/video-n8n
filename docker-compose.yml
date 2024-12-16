@@ -1,0 +1,64 @@
+version: '3.9'
+
+services:
+  flask_app:
+    build:
+      context: ./flask_app
+    container_name: flask_app
+    ports:
+      - "5000:5000"
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    volumes:
+      - ./videos:/code/videos
+    networks:
+      - app_network
+    depends_on:
+      - redis
+      - celery_worker
+
+  celery_worker:
+    build:
+      context: ./celery_worker
+    container_name: celery_worker
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    volumes:
+      - ./videos:/code/videos
+    networks:
+      - app_network
+    depends_on:
+      - redis
+
+  redis:
+    image: redis:latest
+    container_name: redis
+    ports:
+      - "6379:6379"
+    networks:
+      - app_network
+
+  n8n:
+    image: n8nio/n8n
+    container_name: n8n
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
+      - N8N_DEFAULT_EMAIL=ciumauri@outlook.com
+      - N8N_DEFAULT_PASSWORD=Open02110627$*
+    volumes:
+      - ./n8n_data:/home/node/.n8n
+      - ./videos:/data/videos
+    networks:
+      - app_network
+    depends_on:
+      - redis
+      - flask_app
+
+networks:
+  app_network:
+    driver: bridge
