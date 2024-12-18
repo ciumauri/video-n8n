@@ -1,11 +1,16 @@
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, send_file
 from celery import Celery
 from celery.result import AsyncResult
 from tasks import generate_video_task, validar_json
+import boto3
 import os
 from datetime import datetime
 
 app = Flask(__name__)
+
+# Configuração da pasta de saída dos áudios
+AUDIO_FOLDER = "audio/"
+os.makedirs(AUDIO_FOLDER, exist_ok=True)
 
 # Configuração da pasta de saída dos vídeos
 OUTPUT_FOLDER = "videos/"
@@ -18,6 +23,9 @@ app.config["CELERY_RESULT_BACKEND"] = "redis://redis:6379/0"
 
 celery = Celery(app.name, broker=app.config["CELERY_BROKER_URL"])
 celery.conf.update(app.config)
+
+# Configuração do Amazon Polly
+polly = boto3.client('polly', region_name='us-east-1')
 
 
 @app.route("/")
@@ -62,6 +70,7 @@ def start_task():
             "timestamp": datetime.utcnow().isoformat() + "Z",
             "message": str(e)
         }]), 500
+    
 
 @app.route("/check-status/<task_id>", methods=["GET"])
 def check_status(task_id):
@@ -110,3 +119,33 @@ def check_status(task_id):
             "timestamp": datetime.utcnow().isoformat() + "Z",
             "message": f"Erro interno: {str(e)}"
         }]), 500
+
+
+@app.route("/generate-audio", methods=["POST"])
+def generate_audio():
+    try:
+        # Obtém o texto do JSON enviado
+        data = request.get_json()
+        text = data.get("text")
+        if not text:
+            return jsonify({"error": "Texto ausente no corpo da requisição."}), 400
+
+        # Configurar a chamada ao Amazon Polly com o motor 'standard' e voz masculina
+        response = polly.synthesize_speech(
+            Text=text,
+            OutputFormat='mp3',
+            VoiceId='Thiago',  # Voz masculina em Português Brasileiro
+            LanguageCode='pt-BR',  # Configuração para Português Brasileiro
+            Engine='neural'  # Especifica o motor para evitar o erro
+        )
+
+        # Salva o arquivo de áudio gerado
+        audio_file = os.path.join(AUDIO_FOLDER, f"audio_{datetime.utcnow().isoformat()}.mp3")
+        with open(audio_file, 'wb') as file:
+            file.write(response['AudioStream'].read())
+
+        # Retorna o arquivo para download
+        return send_file(audio_file, mimetype='audio/mpeg', as_attachment=True, download_name='output.mp3')
+
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500

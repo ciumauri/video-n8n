@@ -1,8 +1,10 @@
+# Base Python com imagem leve
 FROM python:3.11.2-slim-bullseye
 
+# Define o diretório de trabalho dentro do container
 WORKDIR /code
 
-# Instalar dependências do sistema necessárias para moviepy, ffmpeg e outros pacotes
+# Instalar dependências do sistema necessárias para moviepy, ffmpeg e boto3
 RUN apt-get update && apt-get install -y \
     gcc \
     libssl-dev \
@@ -12,6 +14,7 @@ RUN apt-get update && apt-get install -y \
     libglib2.0-0 \
     libx11-6 \
     ffmpeg \
+    curl \
     && rm -rf /var/lib/apt/lists/*
 
 # Copiar e instalar dependências do Python
@@ -21,14 +24,20 @@ RUN python -m pip install --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt && \
     pip freeze
 
-# Copiar a aplicação Flask
+# Garantir que boto3 esteja instalado
+RUN pip install boto3
+
+# Copiar a aplicação para dentro do container
 COPY . .
 
 # Garantir que a instalação do Gunicorn esteja presente
 RUN pip install gunicorn flask
 
-# Definir PYTHONPATH para o diretório raiz
+# Configurar variável de ambiente do Python
 ENV PYTHONPATH=/code
 
-# Iniciar o Gunicorn
+# Expor a porta usada pela aplicação
+EXPOSE 5000
+
+# Comando para iniciar o Gunicorn
 CMD ["gunicorn", "-b", "0.0.0.0:5000", "app:app"]
