@@ -2,8 +2,9 @@ version: '3.9'
 
 services:
   flask_app:
+    user: root
     build:
-      context: ./flask_app
+      context: .
     container_name: flask_app
     ports:
       - "5000:5000"
@@ -11,7 +12,7 @@ services:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
     volumes:
-      - ./videos:/code/videos
+      - .:/code
     networks:
       - app_network
     depends_on:
@@ -19,13 +20,16 @@ services:
       - celery_worker
 
   celery_worker:
+    user: root
     build:
-      context: ./celery_worker
+      context: .
     container_name: celery_worker
+    command: celery -A app.celery worker --loglevel=info
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
     volumes:
+      - .:/code
       - ./videos:/code/videos
     networks:
       - app_network
@@ -52,12 +56,9 @@ services:
       - N8N_DEFAULT_PASSWORD=Open02110627$*
     volumes:
       - ./n8n_data:/home/node/.n8n
-      - ./videos:/data/videos
+      - ./videos:/code/videos 
     networks:
       - app_network
-    depends_on:
-      - redis
-      - flask_app
 
 networks:
   app_network:
