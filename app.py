@@ -1,27 +1,23 @@
-from flask import Flask, request, jsonify, send_file
+from flask import Flask, request, jsonify
 from celery import Celery
 from celery.result import AsyncResult
-from tasks import generate_video_task, merge_video_audio_task, validar_json
-import boto3
-import os
+from tasks import (
+    generate_audio_task,
+    generate_video_task,
+    merge_video_audio_task,
+    validar_json,
+)
 from datetime import datetime, timezone
 
 app = Flask(__name__)
-
-# Configuração da pasta de saída dos áudios
-AUDIO_FOLDER = "audios/"
-os.makedirs(AUDIO_FOLDER, exist_ok=True)
 
 # Configuração do Celery
 app.config["CELERY_BROKER_URL"] = "redis://redis:6379/0"
 app.config["CELERY_RESULT_BACKEND"] = "redis://redis:6379/0"
 
-
+# Inicialização do Celery
 celery = Celery(app.name, broker=app.config["CELERY_BROKER_URL"])
 celery.conf.update(app.config)
-
-# Configuração do Amazon Polly
-polly = boto3.client("polly", region_name="us-east-1")
 
 
 @app.route("/")
@@ -103,34 +99,48 @@ def generate_audio():
         data = request.get_json()
         text = data.get("text")
         if not text:
-            return jsonify({"error": "Texto ausente no corpo da requisição."}), 400
+            return (
+                jsonify(
+                    [
+                        {
+                            "success": False,
+                            "project": None,
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "message": "Texto ausente no corpo da requisição.",
+                        }
+                    ]
+                ),
+                400,
+            )
 
-        # Configurar a chamada ao Amazon Polly com o motor 'standard' e voz masculina
-        response = polly.synthesize_speech(
-            Text=text,
-            OutputFormat="mp3",
-            VoiceId="Thiago",  # Voz masculina em Português Brasileiro
-            LanguageCode="pt-BR",  # Configuração para Português Brasileiro
-            Engine="neural",  # Especifica o motor para evitar o erro
+        # Inicia a tarefa assíncrona
+        task = generate_audio_task.delay(text)
+        return (
+            jsonify(
+                [
+                    {
+                        "success": True,
+                        "project": task.id,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    }
+                ]
+            ),
+            202,
         )
-
-        # Salva o arquivo de áudio gerado
-        audio_file = os.path.join(
-            AUDIO_FOLDER, f"audio_{datetime.utcnow().isoformat()}.mp3"
-        )
-        with open(audio_file, "wb") as file:
-            file.write(response["AudioStream"].read())
-
-        # Retorna o arquivo para download
-        return send_file(
-            audio_file,
-            mimetype="audio/mpeg",
-            as_attachment=True,
-            download_name="output.mp3",
-        )
-
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return (
+            jsonify(
+                [
+                    {
+                        "success": False,
+                        "project": None,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "message": str(e),
+                    }
+                ]
+            ),
+            500,
+        )
 
 
 @app.route("/merge-video-audio", methods=["POST"])

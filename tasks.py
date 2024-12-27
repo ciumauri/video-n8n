@@ -12,17 +12,27 @@ from io import BytesIO
 import os
 import time
 import hashlib
+from datetime import datetime
 import uuid
+import boto3
 import logging
 
+# Configuração do logger
 logging.basicConfig(level=logging.DEBUG)
 
 # Configuração do Celery
 celery = Celery("tasks", broker="redis://redis:6379/0")
 
-# Configurações gerais
-OUTPUT_FOLDER = "videos/"
-os.makedirs(OUTPUT_FOLDER, exist_ok=True)
+# Configuração do Amazon Polly
+polly = boto3.client("polly", region_name="us-east-1")
+
+# Configuração da pasta de saída dos vídeos
+VIDEOS_FOLDER = "videos/"
+os.makedirs(VIDEOS_FOLDER, exist_ok=True)
+# Configuração da pasta de saída dos áudios
+AUDIO_FOLDER = "audios/"
+os.makedirs(AUDIO_FOLDER, exist_ok=True)
+# Configuração da pasta de saída dos vídeos mesclados
 MERGE_FOLDER = "merged_videos/"
 os.makedirs(MERGE_FOLDER, exist_ok=True)
 
@@ -96,8 +106,8 @@ def json_to_video(config, output_file_base):
     output_files = []
 
     # Garantir que o diretório de saída exista
-    if not os.path.exists(OUTPUT_FOLDER):
-        os.makedirs(OUTPUT_FOLDER)
+    if not os.path.exists(VIDEOS_FOLDER):
+        os.makedirs(VIDEOS_FOLDER)
 
     for idx, group in enumerate(config):
         output_resolution = RESOLUTION_MAP.get(group["resolution"], (1920, 1080))
@@ -160,7 +170,7 @@ def json_to_video(config, output_file_base):
             final_video = concatenate_videoclips(all_clips, method="compose")
             timestamp = int(time.time())
             output_file_unique = os.path.join(
-                OUTPUT_FOLDER, f"{output_file_base}_{idx + 1}_{timestamp}.mp4"
+                VIDEOS_FOLDER, f"{output_file_base}_{idx + 1}_{timestamp}.mp4"
             )
             final_video.write_videofile(output_file_unique, fps=fps, codec="libx264")
             output_files.append(output_file_unique)
@@ -181,13 +191,41 @@ def generate_video_task(self, config):
 
 
 @celery.task(bind=True)
+def generate_audio_task(self, text):
+    try:
+        # Configurar a chamada ao Amazon Polly
+        response = polly.synthesize_speech(
+            Text=text,
+            OutputFormat="mp3",
+            VoiceId="Thiago",  # Voz masculina em Português Brasileiro
+            LanguageCode="pt-BR",
+            Engine="neural",
+        )
+
+        # Salva o arquivo de áudio gerado
+        audio_file = os.path.join(
+            AUDIO_FOLDER, f"audio_{datetime.utcnow().isoformat()}.mp3"
+        )
+        with open(audio_file, "wb") as file:
+            file.write(response["AudioStream"].read())
+
+        # Atualizar o estado do Celery
+        self.update_state(state="SUCCESS", meta={"output_file": audio_file})
+        return {"output_file": audio_file}
+
+    except Exception as e:
+        self.update_state(state="FAILURE", meta={"error": str(e)})
+        raise self.retry(exc=e)
+
+
+@celery.task(bind=True)
 def merge_video_audio_task(self, config):
     try:
         output_files = []
 
         # Garantir que o diretório de saída exista
-        if not os.path.exists(OUTPUT_FOLDER):
-            os.makedirs(OUTPUT_FOLDER)
+        if not os.path.exists(VIDEOS_FOLDER):
+            os.makedirs(VIDEOS_FOLDER)
 
         for idx, item in enumerate(config):
             video_clips = []
@@ -238,7 +276,7 @@ def merge_video_audio_task(self, config):
             # Gerar um identificador único para o arquivo
             unique_id = uuid.uuid4().hex
             output_file_unique = os.path.join(
-                OUTPUT_FOLDER, f"merged_output_{idx + 1}_{unique_id}.mp4"
+                VIDEOS_FOLDER, f"merged_output_{idx + 1}_{unique_id}.mp4"
             )
             final_video.write_videofile(
                 output_file_unique, fps=item.get("fps", 25), codec="libx264"

@@ -40,7 +40,7 @@ services:
       - .:/code
       - ./videos:/code/videos
       - ./audios:/code/audios
-      - ./mergeados:/code/mergeados
+      - ./merged_videos:/code/merged_videos
       - ./completos:/code/completos
     networks:
       - app_network
@@ -69,7 +69,7 @@ services:
       - ./n8n_data:/home/node/.n8n
       - ./videos:/code/videos
       - ./audios:/code/audios
-      - ./mergeados:/code/mergeados
+      - ./merged_videos:/code/merged_videos
       - ./completos:/code/completos
     networks:
       - app_network
