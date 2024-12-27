@@ -1,12 +1,18 @@
 from celery import Celery
-from moviepy.editor import ImageClip, concatenate_videoclips
+from moviepy.editor import (
+    ImageClip,
+    VideoFileClip,
+    AudioFileClip,
+    concatenate_videoclips,
+    vfx,
+)
 from PIL import Image
 import requests
 from io import BytesIO
 import os
 import time
 import hashlib
-import json
+import uuid
 import logging
 
 logging.basicConfig(level=logging.DEBUG)
@@ -16,11 +22,16 @@ celery = Celery("tasks", broker="redis://redis:6379/0")
 
 # Configurações gerais
 OUTPUT_FOLDER = "videos/"
+os.makedirs(OUTPUT_FOLDER, exist_ok=True)
+MERGE_FOLDER = "merged_videos/"
+os.makedirs(MERGE_FOLDER, exist_ok=True)
+
 RESOLUTION_MAP = {
     "full-hd": (1920, 1080),
     "hd": (1280, 720),
     "sd": (640, 480),
 }
+
 
 def validate_position(position):
     """
@@ -44,20 +55,9 @@ def apply_zoom_effect(clip, zoom_factor, duration):
     O zoom é configurado para ser extremamente lento e constante.
     """
     return clip.resize(
-        lambda t: 1 + (zoom_factor - 1) * (t / duration / 2)  # Zoom linear e muito lento
+        lambda t: 1
+        + (zoom_factor - 1) * (t / duration / 2)  # Zoom linear e muito lento
     )
-
-
-@celery.task(bind=True)
-def generate_video_task(self, config):
-    try:
-        output_files = json_to_video(config, "output_video")
-        # Atualiza explicitamente o estado para "SUCCESS"
-        self.update_state(state='SUCCESS', meta={"output_files": output_files})
-        return {"output_files": output_files}
-    except Exception as e:
-        self.update_state(state='FAILURE', meta={"error": str(e)})
-        raise self.retry(exc=e)
 
 
 def validar_json(config):
@@ -135,18 +135,24 @@ def json_to_video(config, output_file_base):
                         )
 
                         # Aplicar o efeito de zoom progressivo
-                        image_clip = apply_zoom_effect(image_clip, zoom_factor, duration)
+                        image_clip = apply_zoom_effect(
+                            image_clip, zoom_factor, duration
+                        )
 
                         # Adicionar à lista de clipes da cena
                         scene_clips.append(image_clip)
                         os.remove(temp_image_path)  # Remover a imagem temporária
                     except Exception as e:
-                        logging.error(f"Erro ao processar a imagem {element['src']}: {e}")
+                        logging.error(
+                            f"Erro ao processar a imagem {element['src']}: {e}"
+                        )
                         raise
 
             if scene_clips:
                 # Concatenar clipes de todas as imagens da cena
-                final_scene_video = concatenate_videoclips(scene_clips, method="compose")
+                final_scene_video = concatenate_videoclips(
+                    scene_clips, method="compose"
+                )
                 all_clips.append(final_scene_video)
 
         if all_clips:
@@ -161,7 +167,88 @@ def json_to_video(config, output_file_base):
 
     return output_files
 
-@celery.task
-def add(x, y):
-    return x + y
 
+@celery.task(bind=True)
+def generate_video_task(self, config):
+    try:
+        output_files = json_to_video(config, "output_video")
+        # Atualiza explicitamente o estado para "SUCCESS"
+        self.update_state(state="SUCCESS", meta={"output_files": output_files})
+        return {"output_files": output_files}
+    except Exception as e:
+        self.update_state(state="FAILURE", meta={"error": str(e)})
+        raise self.retry(exc=e)
+
+
+@celery.task(bind=True)
+def merge_video_audio_task(self, config):
+    try:
+        output_files = []
+
+        # Garantir que o diretório de saída exista
+        if not os.path.exists(OUTPUT_FOLDER):
+            os.makedirs(OUTPUT_FOLDER)
+
+        for idx, item in enumerate(config):
+            video_clips = []
+            audio_clips = []
+
+            # Processar vídeos
+            for scene in item.get("scenes", []):
+                for element in scene.get("elements", []):
+                    if element["type"] == "video":
+                        try:
+                            video = VideoFileClip(element["src"])
+                            video_clips.append(video)
+                        except Exception as e:
+                            logging.error(
+                                f"Erro ao processar vídeo {element['src']}: {e}"
+                            )
+                            raise
+
+            # Concatenar todos os vídeos (se houver mais de um)
+            if video_clips:
+                final_video = concatenate_videoclips(video_clips, method="compose")
+            else:
+                raise ValueError("Nenhum vídeo encontrado para processar.")
+
+            # Processar áudios
+            for element in item.get("elements", []):
+                if element["type"] == "audio":
+                    try:
+                        audio = AudioFileClip(element["src"])
+                        audio_clips.append(audio)
+                    except Exception as e:
+                        logging.error(f"Erro ao processar áudio {element['src']}: {e}")
+                        raise
+
+            # Ajustar vídeo à duração do áudio
+            if audio_clips:
+                final_audio = audio_clips[0]  # Usar o primeiro áudio
+                audio_duration = final_audio.duration
+
+                if final_video.duration != audio_duration:
+                    # Ajustar a velocidade do vídeo para coincidir com o áudio
+                    speed_factor = final_video.duration / audio_duration
+                    final_video = final_video.fx(vfx.speedx, factor=speed_factor)
+
+                # Mesclar o áudio ajustado ao vídeo
+                final_video = final_video.set_audio(final_audio)
+
+            # Gerar um identificador único para o arquivo
+            unique_id = uuid.uuid4().hex
+            output_file_unique = os.path.join(
+                OUTPUT_FOLDER, f"merged_output_{idx + 1}_{unique_id}.mp4"
+            )
+            final_video.write_videofile(
+                output_file_unique, fps=item.get("fps", 25), codec="libx264"
+            )
+            output_files.append(output_file_unique)
+
+        # Atualizar o estado do Celery para "SUCCESS"
+        self.update_state(state="SUCCESS", meta={"output_files": output_files})
+        return {"output_files": output_files}
+
+    except Exception as e:
+        self.update_state(state="FAILURE", meta={"error": str(e)})
+        raise self.retry(exc=e)

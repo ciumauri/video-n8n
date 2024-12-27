@@ -11,8 +11,10 @@ services:
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
-      - AWS_ACCESS_KEY_ID=AKIAT7VKTYY2NVSRFZOZ
-      - AWS_SECRET_ACCESS_KEY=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
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_METADATA_SERVICE_TIMEOUT=5
+      - AWS_METADATA_SERVICE_NUM_ATTEMPTS=1
     volumes:
       - .:/code
     networks:
@@ -30,9 +32,16 @@ services:
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_METADATA_SERVICE_TIMEOUT=5
+      - AWS_METADATA_SERVICE_NUM_ATTEMPTS=1
     volumes:
       - .:/code
       - ./videos:/code/videos
+      - ./audios:/code/audios
+      - ./mergeados:/code/mergeados
+      - ./completos:/code/completos
     networks:
       - app_network
     depends_on:
@@ -59,6 +68,9 @@ services:
     volumes:
       - ./n8n_data:/home/node/.n8n
       - ./videos:/code/videos
+      - ./audios:/code/audios
+      - ./mergeados:/code/mergeados
+      - ./completos:/code/completos
     networks:
       - app_network
 
