@@ -4,6 +4,7 @@ from celery.result import AsyncResult
 from tasks import (
     generate_audio_task,
     generate_video_task,
+    merge_complete_video_task,
     merge_video_audio_task,
     validar_json,
 )
@@ -192,6 +193,55 @@ def merge_video_audio():
         )
 
 
+@app.route("/merge-complete-video", methods=["POST"])
+def merge_complete_video():
+    try:
+        config = request.get_json()
+        if not config:
+            return (
+                jsonify(
+                    [
+                        {
+                            "success": False,
+                            "project": None,
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "message": "Configuração ausente ou inválida.",
+                        }
+                    ]
+                ),
+                400,
+            )
+
+        # Inicia a tarefa assíncrona para mesclar vídeo completo
+        task = merge_complete_video_task.delay(config)
+        return (
+            jsonify(
+                [
+                    {
+                        "success": True,
+                        "project": task.id,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    }
+                ]
+            ),
+            202,
+        )
+    except Exception as e:
+        return (
+            jsonify(
+                [
+                    {
+                        "success": False,
+                        "project": None,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "message": str(e),
+                    }
+                ]
+            ),
+            500,
+        )
+
+
 @app.route("/check-status/<task_id>", methods=["GET"])
 def check_status(task_id):
     try:
@@ -220,7 +270,7 @@ def check_status(task_id):
 
         # Mapeamento do estado da tarefa
         state_map = {
-            "PENDING": {"success": False, "message": "Tarefa pendentesssss."},
+            "PENDING": {"success": False, "message": "Tarefa pendente."},
             "SUCCESS": {
                 "success": True,
                 "message": "Tarefa concluída.",

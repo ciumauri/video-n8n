@@ -15,6 +15,7 @@ RUN apt-get update && apt-get install -y \
     libx11-6 \
     ffmpeg \
     curl \
+    imagemagick \
     && rm -rf /var/lib/apt/lists/*
 
 # Copiar e instalar dependências do Python
@@ -35,6 +36,7 @@ RUN pip install gunicorn flask
 
 # Configurar variável de ambiente do Python
 ENV PYTHONPATH=/code
+ENV IMAGEMAGICK_BINARY=/usr/bin/convert
 
 # Expor a porta usada pela aplicação
 EXPOSE 5000
