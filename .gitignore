@@ -113,3 +113,8 @@ videos/*
 # Idea settings
 .idea
 .vscode
+
+# SQLite databases
+*.sqlite
+*.sqlite3
+*.db
